@@ -13,9 +13,14 @@ name: Release
 # APPLE_API_KEY_ID, APPLE_API_ISSUER) or, failing that, an Apple ID
 # (APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID).
 #
-# The Windows and Linux apps are not signed. Each is launched on its own
-# platform before the release goes out: it must stay up and serve the
-# gateway.
+# The Windows exes are signed (Authenticode) on our own Windows machine,
+# where the certificate's key sits on a hardware token: since 2023 such a
+# key can't be a file, so no hosted runner can hold it. That machine is a
+# self-hosted runner with the label in the WINDOWS_SIGNING_RUNNER variable;
+# with the variable empty, the machine offline or the signing failed, the
+# exes go out unsigned and an issue here says so (see windows-sign). The Linux app is not signed. Each app is
+# launched on its own platform before the release goes out: it must stay
+# up and serve the gateway.
 #
 # The source is checked out with MAGPIE_DEPLOY_KEY, a read-only deploy key
 # on yetone/magpie.
@@ -254,8 +259,46 @@ jobs:
   # no cgo either) cross-compile from one runner.
   cli:
     runs-on: ubuntu-latest
+    outputs:
+      sign: ${{ steps.signer.outputs.sign }}
 
     steps:
+      # A job for an offline self-hosted runner waits for it for a day, and
+      # so would this release and every one tagged after it. So the release
+      # asks first: signer offline, the Windows exes go out unsigned and
+      # the run says so. RUNNER_STATUS_TOKEN reads this repo's runners
+      # (GITHUB_TOKEN can't); without it, or when the read fails, nobody
+      # knows, and the release tries to sign.
+      - name: Is the Windows signer up
+        id: signer
+        env:
+          LABEL: ${{ vars.WINDOWS_SIGNING_RUNNER }}
+          GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        run: |
+          if [ -z "$LABEL" ]; then
+            echo "::warning::WINDOWS_SIGNING_RUNNER not set — the Windows exes will not be signed."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$GH_TOKEN" ]; then
+            echo "RUNNER_STATUS_TOKEN not set: can't tell whether the signer is up; signing"
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+              -q '[.runners[] | select(.status == "online") | select(any(.labels[]; .name == env.LABEL))] | length'); then
+            echo "couldn't read the runners: can't tell whether the signer is up; signing"
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${n:-0}" -gt 0 ]; then
+            echo "the signer ($LABEL) is up"
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The Windows signer ($LABEL) is offline — the Windows exes of $VERSION will not be signed."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout magpie source code
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
         with:
@@ -280,9 +323,78 @@ jobs:
             dist/magpie-windows-*.exe
           if-no-files-found: error
 
+  # Signs the four Windows exes (the app and the terminal-only magpie, each
+  # arch) on the machine with the token, and puts them back in build-cli
+  # for everything after. The checks and the update feed's SHA256SUMS see
+  # the signed bytes. scripts/sign-windows.ps1 says what each variable is.
+  windows-sign:
+    needs: cli
+    if: needs.cli.outputs.sign == 'true'
+    runs-on: [self-hosted, Windows, '${{ vars.WINDOWS_SIGNING_RUNNER }}']
+    # a token that wants a PIN typed or a timestamp server that never
+    # answers ends here, not after six hours
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout magpie-releases
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Checked against Maven Central's copy, which is the same file
+      - name: Get jsign
+        shell: pwsh
+        run: |
+          $jar = "$env:RUNNER_TEMP\jsign-7.6.jar"
+          Invoke-WebRequest https://github.com/ebourg/jsign/releases/download/7.6/jsign-7.6.jar -OutFile $jar -UseBasicParsing
+          $h = (Get-FileHash $jar -Algorithm SHA256).Hash
+          if ($h -ne '6CF58AA080E7FF82656F320CFF8D4A3BFF30408DF8766806DCBA3740DD839FA5') { throw "jsign-7.6.jar has SHA-256 $h" }
+          "SIGN_JSIGN=$jar" >> $env:GITHUB_ENV
+
+      - name: Download build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: build-cli
+          path: dist
+
+      - name: Sign
+        shell: pwsh
+        env:
+          SIGN_STORETYPE: ${{ vars.WINDOWS_SIGNING_STORETYPE || 'PIV' }}
+          SIGN_ALIAS: ${{ vars.WINDOWS_SIGNING_ALIAS }}
+          SIGN_CERTFILE: ${{ vars.WINDOWS_SIGNING_CERTFILE }}
+          SIGN_SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
+          SIGN_STOREPASS: ${{ secrets.WINDOWS_SIGNING_PIN }}
+        run: ./scripts/sign-windows.ps1 -Dir dist
+
+      - name: Upload signed build
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: build-cli
+          overwrite: true
+          path: |
+            dist/magpie-cli-*
+            dist/magpie-windows-*.exe
+          if-no-files-found: error
+
+      # the runner's folder outlives the job: the next one starts clean
+      - name: Clean up
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
+
   # Launch the Windows app for real: it has to come up and serve the gateway.
   windows-check:
-    needs: cli
+    needs: [cli, windows-sign]
+    # whatever windows-sign did: signed, the signed exes are checked and
+    # launched; skipped or failed, the unsigned ones are (build-cli is only
+    # replaced once all four are signed and checked). Releases come many
+    # an hour, so one machine down must not stop them; publish says so.
+    if: ${{ !cancelled() && needs.cli.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -299,6 +411,19 @@ jobs:
         with:
           name: build-cli
           path: dist
+
+      # on a clean hosted machine, so it is Windows' own trust that is
+      # checked, not the signing machine's
+      - name: Check the signatures
+        if: needs.windows-sign.result == 'success'
+        shell: pwsh
+        run: |
+          foreach ($n in "magpie-windows-${{ matrix.arch }}.exe", "magpie-cli-windows-${{ matrix.arch }}.exe") {
+            $s = Get-AuthenticodeSignature "dist\$n"
+            if ($s.Status -ne 'Valid') { throw "${n}: signature is $($s.Status) ($($s.StatusMessage))" }
+            if (-not $s.TimeStamperCertificate) { throw "${n}: no timestamp" }
+            Write-Output "${n}: signed by $($s.SignerCertificate.Subject)"
+          }
 
       - name: Launch magpie
         shell: pwsh
@@ -408,11 +533,19 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [mac, cli, windows-check, linux]
-    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    needs: [mac, cli, windows-sign, windows-check, linux]
+    # each need by name: windows-sign may be skipped or red and the release
+    # still goes out (unsigned), and a skipped or red job anywhere above
+    # makes the plain condition skip publish (tried on a branch)
+    if: >-
+      ${{ !cancelled()
+      && needs.mac.result == 'success' && needs.cli.result == 'success'
+      && needs.windows-check.result == 'success' && needs.linux.result == 'success'
+      && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write # to say the Windows exes went out unsigned
       # for the build provenance below: the run's OIDC token, and the right
       # to store the attestation
       id-token: write
@@ -579,6 +712,31 @@ jobs:
           fi
           jq -n --arg content "$MESSAGE" '{content: $content}' | \
             curl -sf -H "Content-Type: application/json" -d @- "$DISCORD_WEBHOOK_URL"
+
+      # Signing is set up, and this release went out unsigned anyway: the
+      # signer was offline, or signing failed (the windows-sign job's log
+      # says why; a token that wouldn't open is held until someone fixes
+      # it). One open issue says so; releases after it, unsigned too, add
+      # a warning to their own run, not a comment each.
+      - name: Say the Windows exes went out unsigned
+        if: vars.WINDOWS_SIGNING_RUNNER != '' && needs.windows-sign.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OFFLINE: ${{ needs.cli.outputs.sign != 'true' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          if [ "$OFFLINE" = true ]; then why="the signing machine was offline"; else why="signing failed: see the windows-sign job of $RUN_URL"; fi
+          echo "::warning::v$VERSION's Windows exes went out unsigned: $why"
+          title="Windows exes released unsigned"
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title -q ".[] | select(.title == \"$title\") | .number" | head -1) || n=""
+          if [ -n "$n" ]; then
+            echo "already said in #$n"
+          else
+            gh issue create --title "$title" --body "v$VERSION went out with its Windows exes unsigned: $why. Releases after it stay unsigned until the signer works again; close this when one is signed. If the windows-sign log says signing is held, the token couldn't be opened (wrong PIN, no token, wrong alias): fix that, then delete the hold file it names on the signing machine." \
+              || echo "::warning::could not file an issue"
+          fi
 
       # Runs last, so a tap failure cannot swallow the announcement of a release
       # that is already public. Only tag refs reach the tap: a manual dispatch
