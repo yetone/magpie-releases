@@ -1,13 +1,13 @@
 {
-  "version": "0.1.5250",
+  "version": "0.1.5251",
   "assets": {
-    "magpie-linux-amd64": "5df2b34f3537ac908e46ce94c39c76bb000ffc3532aa42c225b79b211503dcae",
-    "magpie-linux-arm64": "a4a16994849be80e29cda7891c21265c17ebfa6644a325e907eafc3b58ec587a",
-    "magpie-darwin-amd64.zip": "972059162589bfc42594f0737383051f238641c8886f19f43c51709a922030ed",
-    "magpie-darwin-arm64.zip": "b41d1ae22cf027bc54ffa737096b679295b2749e798a74e649bbfafebb51d5ab",
-    "magpie-cli-linux-amd64": "9478fa201e3a157b48dc113cfbc45155742011c3313c2974682007e61d7fe00a",
-    "magpie-cli-linux-arm64": "0e0262a5564a8719c6ff2a96bbc1abbb9fea88e0263faa97c1b8e27c6ddb6168",
-    "magpie-cli-darwin-amd64": "79c030669d201dc71c5433ce07934385c2e7e2aabb710d9e9d377bdffdf875b1",
-    "magpie-cli-darwin-arm64": "c6936a83f2a88f7e252d659caffc4e855c56dfa3f8276bc1477eef7ed343ee37"
+    "magpie-linux-amd64": "418e12663860fc79942d3ee34122613a1aba279182702ba75bff7056aa1b5c93",
+    "magpie-linux-arm64": "35d1ec9a1fa272ff5ae3d650ce1bfe44ce54cb0733ab9b25f1af6741eb1675a0",
+    "magpie-darwin-amd64.zip": "0082e7ecbd6931c1c5c39b37bd1d66f0190ffed90acbdf0a90d77f04fde6ab7c",
+    "magpie-darwin-arm64.zip": "4de05831b1b77ffb79746db4a2f51fdeaae1259bebcb2afd8f136f7d17c99de1",
+    "magpie-cli-linux-amd64": "d4c5c818b20d64cf7c389ddb22654ce4567a3d3d032cf9e1a00115c55bff3da4",
+    "magpie-cli-linux-arm64": "a8c82532af4c3f9022f42e929d03d624956b062ff9f186e4c3d2096715d63877",
+    "magpie-cli-darwin-amd64": "22f72885b03a25b71f2c551964cac1b54b3877e731d52abb1de7d7323f8f09cc",
+    "magpie-cli-darwin-arm64": "7d8845aef64f5f7231fcfd9ec05e2ce58bd0fcf61f84e9291deff0227f54dca0"
   }
 }
