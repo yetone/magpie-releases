@@ -141,15 +141,34 @@ jobs:
         run: make app VERSION="$VERSION"
 
       - name: Sign magpie.app
+        # The app's entitlements are magpie's own (build/darwin/
+        # magpie.entitlements, from v0.1.5372): Apple Events for the MCP
+        # servers, agents and tools it starts. Under the hardened runtime an
+        # app without that entitlement has every Apple Event from it, and
+        # from what it started, refused with -1743 and no prompt (ppt-mcp
+        # driving PowerPoint on v0.1.5326). An older ref has no file and is
+        # signed with none, as before.
         run: |
+          ENT=build/darwin/magpie.entitlements
+          ENT_FLAGS=
+          [ -f "$ENT" ] && ENT_FLAGS="--entitlements $ENT"
           if [ -n "$IDENTITY" ]; then
             . "$RUNNER_TEMP/sign.sh"
-            sign --force --options runtime --timestamp --sign "$IDENTITY" magpie.app
+            sign --force --options runtime --timestamp $ENT_FLAGS --sign "$IDENTITY" magpie.app
           else
-            codesign --force --sign - magpie.app
+            codesign --force $ENT_FLAGS --sign - magpie.app
           fi
           codesign --verify --strict --verbose=2 magpie.app
           codesign -dv --verbose=2 magpie.app 2>&1 | grep -E 'Authority|TeamIdentifier|flags|Identifier'
+          if [ -f "$ENT" ]; then
+            want=$(plutil -convert json -o - "$ENT")
+            got=$(codesign -d --entitlements - --xml magpie.app 2>/dev/null | plutil -convert json -o - - 2>/dev/null) || got=none
+            echo "Entitlements: $got"
+            if [ "$want" != "$got" ]; then
+              echo "::error::magpie.app is signed with entitlements $got, not $ENT's $want"
+              exit 1
+            fi
+          fi
 
       - name: Build dmg
         run: |
