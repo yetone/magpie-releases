@@ -784,19 +784,44 @@ jobs:
       # from a branch builds and publishes, but must not move stable installs.
       # Nor does a release published after a newer one (steps.latest): the
       # tap went back from v0.1.1892 to 1891 on 10-28.
+      #
+      # Releases a few minutes apart push main in turn, and the checkout
+      # above is as old as this job: v0.1.5817's push was refused ("fetch
+      # first") after v0.1.5816's tap commit, and the tap stayed a version
+      # behind (magpie#8486). Each try starts from main as it is now, and
+      # stops when a newer release has been published since, whose own
+      # run moves the tap.
       - name: Update Homebrew tap
         if: (startsWith(env.REF, 'v') || startsWith(env.REF, 'refs/tags/v')) && steps.latest.outputs.make == 'true'
         env:
           TAP_RELEASE_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           cd tap
-          ./scripts/update-tap.sh "$VERSION"
-          git add -A
-          if git diff --cached --quiet; then
-            echo "Tap is already at v$VERSION."
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update homebrew tap, scoop bucket and winget manifests for v$VERSION"
-          git push
+          for try in 1 2 3 4 5; do
+            git fetch -q origin main
+            git reset -q --hard FETCH_HEAD
+            # a failed read fails the step, never reads as "a newer one"
+            newest=$(./scripts/latest.sh is-newest "$GITHUB_REPOSITORY" "v$VERSION")
+            if [ "$newest" != true ]; then
+              top=$(./scripts/latest.sh newest "$GITHUB_REPOSITORY")
+              echo "$top is newer: its run moves the tap."
+              exit 0
+            fi
+            ./scripts/update-tap.sh "$VERSION"
+            git add -A
+            if git diff --cached --quiet; then
+              echo "Tap is already at v$VERSION."
+              exit 0
+            fi
+            git commit -q -m "chore: update homebrew tap, scoop bucket and winget manifests for v$VERSION"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push refused (try $try): main moved; starting again from it."
+            sleep $((try * 5))
+          done
+          echo "::error::the tap could not be pushed after 5 tries"
+          exit 1
