@@ -679,7 +679,29 @@ jobs:
       # a timestamp failure, took the mark from v0.1.3362 (11-09). gh
       # publishes it below with the mark decided above. A rerun over a
       # published release keeps it published.
+      #
+      # A GitHub 5xx fails the action once and the tag goes unpublished
+      # until someone reruns the job (v0.1.4128, v0.1.5784: "Server Error";
+      # magpie#6609), so a failed first try is made again after a pause.
+      # It picks up the draft the first try left, as a rerun of the job does.
       - name: Create Release
+        id: create
+        continue-on-error: true
+        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: magpie v${{ env.VERSION }}
+          draft: true
+          make_latest: ${{ steps.latest.outputs.make }}
+          body_path: ${{ runner.temp }}/changelog.md
+          files: dist/*
+
+      - name: Wait before trying again
+        if: steps.create.outcome == 'failure'
+        run: sleep 60
+
+      - name: Create Release (second try)
+        if: steps.create.outcome == 'failure'
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
         with:
           tag_name: v${{ env.VERSION }}
