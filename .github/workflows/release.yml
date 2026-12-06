@@ -715,7 +715,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MAKE: ${{ steps.latest.outputs.make }}
-        run: gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest="$MAKE"
+        # gh finds a draft by listing releases, and right after Create
+        # Release that list can miss it: v0.1.5836 failed here with
+        # "release not found" while its draft and 17 assets were up, and
+        # stayed a draft until the job was run again. Editing twice is
+        # harmless, so it tries again.
+        run: |
+          for try in 1 2 3; do
+            gh release edit "v$VERSION" -R "$GITHUB_REPOSITORY" --draft=false --latest="$MAKE" && exit 0
+            [ "$try" = 3 ] && exit 1
+            echo "publish failed (try $try), trying again in $((try * 20))s"
+            sleep $((try * 20))
+          done
 
       # Two releases publishing at once can each decide before the other
       # is out, so the mark is checked again once this one is: the highest
