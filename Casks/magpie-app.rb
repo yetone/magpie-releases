@@ -1,9 +1,9 @@
 cask "magpie-app" do
   arch arm: "arm64", intel: "amd64"
 
-  version "0.1.6128"
-  sha256 arm:   "0238641dc1e060a941b0bc7b1374eaa3c8d13adaf5435a0954e823db0a78b06e",
-         intel: "599e2554565ce26881ed17fb2d56aa86471766cefba6b90a4e286ed132384d94"
+  version "0.1.6129"
+  sha256 arm:   "b6986eb1dd337dd2bed83cb8c522d5f201d87da2ba28ea212afbc0521323559b",
+         intel: "876d5c945788c9df6290c170866cb0c8b9f97461823c5207f4b2423c7ebe3a5e"
 
   url "https://github.com/yetone/magpie-releases/releases/download/v#{version}/magpie-darwin-#{arch}.zip"
   name "magpie"
