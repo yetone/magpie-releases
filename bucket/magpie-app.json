@@ -1,16 +1,16 @@
 {
-    "version": "0.1.6245",
+    "version": "0.1.6246",
     "description": "Pick the model each AI coding agent on your machine uses (the desktop app)",
     "homepage": "https://usemagpie.ai/",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/yetone/magpie-releases/releases/download/v0.1.6245/magpie-windows-amd64.exe#/magpie.exe",
-            "hash": "dce28c5418e4a20bd6dc6dd660107b18eb6a39c859208413a2e713ede99dafa9"
+            "url": "https://github.com/yetone/magpie-releases/releases/download/v0.1.6246/magpie-windows-amd64.exe#/magpie.exe",
+            "hash": "c2ff243fd7ae72995b30b7ed854d1f285090b7c33706e1860ad2bf7d76442c50"
         },
         "arm64": {
-            "url": "https://github.com/yetone/magpie-releases/releases/download/v0.1.6245/magpie-windows-arm64.exe#/magpie.exe",
-            "hash": "16767bca719d7be633a9de2692119541d36b6df545ac94b7fa21d774b8c53916"
+            "url": "https://github.com/yetone/magpie-releases/releases/download/v0.1.6246/magpie-windows-arm64.exe#/magpie.exe",
+            "hash": "9af50f8056f97211e372166d80fab03f3f1971bd5f712e66adda06c1966e52d3"
         }
     },
     "shortcuts": [["magpie.exe", "magpie"]],
