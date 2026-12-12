@@ -641,7 +641,9 @@ jobs:
           done
           mkdir -p "$RUNNER_TEMP/base"
           gh release download "v$from" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/base" "${args[@]}"
-          TMPDIR="$RUNNER_TEMP" go run ./build/delta -version "$VERSION" -from "$from" -base "$RUNNER_TEMP/base" -dist dist -jobs 4
+          # no cgo: build/delta needs none, and magpie's Linux GUI
+          # packages it reaches (internal/fonts) want fontconfig's headers
+          CGO_ENABLED=0 TMPDIR="$RUNNER_TEMP" go run ./build/delta -version "$VERSION" -from "$from" -base "$RUNNER_TEMP/base" -dist dist -jobs 4
           rm -rf "$RUNNER_TEMP/base"
 
       - name: Checksums
