@@ -43,8 +43,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $rel = gh release view -R $env:GITHUB_REPOSITORY --json tagName,isDraft,assets | ConvertFrom-Json
-          # a release still being uploaded has fewer assets
-          if ($rel.isDraft -or $rel.assets.Count -lt 17) { Write-Output "$($rel.tagName) is not complete yet"; exit 0 }
+          # a release still being uploaded has fewer assets (31 with its
+          # patches: build/delta in yetone/magpie)
+          if ($rel.isDraft -or $rel.assets.Count -lt 31) { Write-Output "$($rel.tagName) is not complete yet"; exit 0 }
           $v = $rel.tagName.TrimStart('v')
           $base = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$v"
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe

@@ -593,6 +593,57 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # A patch per file an update installs, from the release before this
+      # one, and DELTAS.json listing them (build/delta and
+      # internal/update/delta in yetone/magpie): a magpie updating from
+      # exactly that release downloads ~4.5 MB in place of each whole file
+      # (45 to 115 MB). Made here, before SHA256SUMS, so the patches are
+      # signed and attested as every other file is, and each is decoded
+      # again with magpie's own decoder before it is listed. A source
+      # without build/delta (a tag before it) gets none, and keeps its 17
+      # files; with it, a release has 31, and a patch that can't be made
+      # fails the job before anything is published.
+      - name: Set up Go for the patches
+        if: hashFiles('build/delta/main.go') != ''
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Patches from the release before
+        if: hashFiles('build/delta/main.go') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null || { sudo apt-get update -q; sudo apt-get install -y -q zstd; }
+          zstd --version
+          # the newest published release below this one with every file
+          from=""
+          for v in $(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName -q '.[].tagName' | sed 's/^v//' | sort -rV); do
+            [ "$v" = "$VERSION" ] && continue
+            [ "$(printf '%s\n%s\n' "$v" "$VERSION" | sort -V | tail -1)" = "$VERSION" ] || continue
+            n=$(gh release view "v$v" -R "$GITHUB_REPOSITORY" --json assets -q '.assets | length')
+            if [ "$n" -ge 17 ]; then from=$v; break; fi
+          done
+          if [ -z "$from" ]; then
+            echo "::error::no published release before v$VERSION to make patches from"
+            exit 1
+          fi
+          echo "patches from v$from"
+          # the files an update installs, by their exact names (not the
+          # patches the release before carries under the same prefixes)
+          args=()
+          for f in dist/*; do
+            n=$(basename "$f")
+            case "$n" in *.dmg) continue ;; esac
+            args+=(-p "$n")
+          done
+          mkdir -p "$RUNNER_TEMP/base"
+          gh release download "v$from" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/base" "${args[@]}"
+          TMPDIR="$RUNNER_TEMP" go run ./build/delta -version "$VERSION" -from "$from" -base "$RUNNER_TEMP/base" -dist dist -jobs 4
+          rm -rf "$RUNNER_TEMP/base"
+
       - name: Checksums
         run: |
           cd dist
@@ -717,7 +768,7 @@ jobs:
           MAKE: ${{ steps.latest.outputs.make }}
         # gh finds a draft by listing releases, and right after Create
         # Release that list can miss it: v0.1.5836 failed here with
-        # "release not found" while its draft and 17 assets were up, and
+        # "release not found" while its draft and its assets were up, and
         # stayed a draft until the job was run again. Editing twice is
         # harmless, so it tries again.
         run: |
