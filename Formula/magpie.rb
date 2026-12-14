@@ -5,22 +5,22 @@ class Magpie < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6477/magpie-cli-darwin-arm64"
-      sha256 "a9d9842c454a3b2b5017a1b734e698c3db8c3e70fa45b5f66cf216badab3de0a"
+      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6478/magpie-cli-darwin-arm64"
+      sha256 "72dabbedbed9ed91e26e2c771a3910aa638f52da57d4fa16cc66d58b8d198e4c"
     end
     on_intel do
-      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6477/magpie-cli-darwin-amd64"
-      sha256 "7fab9bcfc5960438a900ee6844275560418a1078cbd258d3431a1eae55137735"
+      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6478/magpie-cli-darwin-amd64"
+      sha256 "2a2ab26afcc1b35aee85e8626ed9165c5960f1d463bcb3bbdfd7d28edc780524"
     end
   end
   on_linux do
     on_arm do
-      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6477/magpie-cli-linux-arm64"
-      sha256 "0c16233fba70b95c2d3cc147064e3bab80a0728a0063974af1226e5418f33549"
+      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6478/magpie-cli-linux-arm64"
+      sha256 "b0ad8e1d968f445605fef34cb81bebe874ed979ee4e512ddd99b574ac2c6af54"
     end
     on_intel do
-      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6477/magpie-cli-linux-amd64"
-      sha256 "6e86c5852e58a7af18b1dc1dc4574324505d70ef230b20dd77930a0f126254bb"
+      url "https://github.com/yetone/magpie-releases/releases/download/v0.1.6478/magpie-cli-linux-amd64"
+      sha256 "ee6f0eef3001116ffedec0ce9bf8c8fa30f26d55fa7f85feaeb8814e1fffec0c"
     end
   end
 
