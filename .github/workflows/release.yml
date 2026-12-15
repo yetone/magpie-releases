@@ -183,9 +183,12 @@ jobs:
           # folder: on the Intel runners the guess came out short and every
           # try failed "No space left on device" copying magpie.app in
           # (v0.1.1911, 1913, 1915, 1918 and 1921 lost on 10-28).
+          # ULMO is LZMA, which every macOS since 10.15 opens (magpie needs
+          # 12): 28% smaller than UDZO's zlib, 51.4MB to 37.1MB on arm64
+          # at v0.1.6500 (yetone/magpie, tnt1223 on Discord).
           SIZE=$(( $(du -sm $RUNNER_TEMP/dmg | cut -f1) * 5 / 4 + 32 ))m
           for try in 1 2 3 4 5; do
-            hdiutil create -volname magpie -srcfolder $RUNNER_TEMP/dmg -size $SIZE -ov -format UDZO "$DMG" && break
+            hdiutil create -volname magpie -srcfolder $RUNNER_TEMP/dmg -size $SIZE -ov -format ULMO "$DMG" && break
             [ "$try" = 5 ] && exit 1
             echo "hdiutil create failed (try $try), trying again"
             rm -f "$DMG"
