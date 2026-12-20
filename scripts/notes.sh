@@ -39,24 +39,55 @@ echo "$COMMITS"
 # a tag on the commit of the one before has nothing to write about
 [ -n "$COMMITS" ] || echo none >> "$OUT/llm"
 
+# ask: DeepSeek's answer to the prompt $1 on stdout, empty when it gave
+# none; its whole response kept in $OUT/response for the warning
+ask() {
+  curl -s --max-time 300 "$URL" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
+    -d "$(jq -n --arg prompt "$1" '{"model": "deepseek-v4-pro", "messages": [{"role": "user", "content": $prompt}]}')" > "$OUT/response" || true
+  jq -r '.choices[0].message.content // empty' "$OUT/response" 2>/dev/null || true
+}
+said() { jq -c '.error // .' "$OUT/response" 2>/dev/null | head -c 500; }
+
+# The notes grouped by area (tw2k on X: under Features and Improvements
+# the lines were one heap): a magpie whose site/notes-cli.mjs there is
+# asks DeepSeek for the entries as JSON, each naming the commits it came
+# from, and writes them under each kind by the area those commits'
+# subject prefixes name (### Routing, ### Library, …), in the GUI's own
+# words (yetone/magpie site/notes.mjs). An answer it can't read is asked
+# again as the plain changelog below; a refusal is said once.
 CHANGELOG=""
-if [ -n "$DEEPSEEK_API_KEY" ] && [ -n "$COMMITS" ]; then
+AREAS=""
+REFUSED=""
+RANGE="$PREV_TAG..$END"
+if [ -n "$DEEPSEEK_API_KEY" ] && [ -n "$COMMITS" ] && [ -f site/notes-cli.mjs ] && APROMPT=$(node site/notes-cli.mjs prompt "$RANGE"); then
+  ANSWER=$(ask "$APROMPT")
+  if [ -z "$ANSWER" ]; then
+    REFUSED=1
+    echo "::warning::DeepSeek wrote no changelog: $(said)"
+  elif CHANGELOG=$(printf '%s' "$ANSWER" | node site/notes-cli.mjs render "$RANGE" "$OUT/entries.json") && [ -n "$CHANGELOG" ]; then
+    AREAS=1
+    echo en >> "$OUT/llm"
+  else
+    CHANGELOG=""
+    echo "::warning::DeepSeek's entries couldn't be read, so the plain changelog is asked for: $(printf '%s' "$ANSWER" | head -c 300)"
+  fi
+fi
+if [ -n "$DEEPSEEK_API_KEY" ] && [ -n "$COMMITS" ] && [ -z "$CHANGELOG" ] && [ -z "$REFUSED" ]; then
   PROMPT="Based on the following git commit messages, generate a concise and user-friendly changelog in markdown format. Group changes by category (e.g., Features, Bug Fixes, Improvements). Only include meaningful changes, skip trivial commits. Use clear, non-technical language where possible. Output ONLY the changelog content without any preamble.
 
 Commit messages:
 $COMMITS"
-  RESPONSE=$(curl -s --max-time 300 "$URL" \
-    -H "Content-Type: application/json" \
-    -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
-    -d "$(jq -n --arg prompt "$PROMPT" '{"model": "deepseek-v4-pro", "messages": [{"role": "user", "content": $prompt}]}')") || true
-  CHANGELOG=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // empty' 2>/dev/null) || CHANGELOG=""
+  CHANGELOG=$(ask "$PROMPT")
   # a refusal (a spent balance, a retired model) is said, not
   # silently turned into the commit list (10-13 to 10-14: no
   # notes and no Chinese for four releases, yetone/magpie#2122)
   if [ -n "$CHANGELOG" ]; then
     echo en >> "$OUT/llm"
   else
-    echo "::warning::DeepSeek wrote no changelog: $(echo "$RESPONSE" | jq -c '.error // .' 2>/dev/null | head -c 500)"
+    REFUSED=1
+    echo "::warning::DeepSeek wrote no changelog: $(said)"
   fi
 fi
 if [ -z "$CHANGELOG" ]; then
@@ -111,17 +142,28 @@ fi
 cp "$OUT/changelog.md" "$OUT/changelog-en.md"
 
 ZH=""
-if [ -n "$DEEPSEEK_API_KEY" ]; then
-  ZPROMPT="Translate the following release notes into Simplified Chinese. Keep the markdown structure, headings, links, code spans and product names (magpie, Claude Code, Codex, ...) as they are. Output ONLY the translation without any preamble.
+# the Chinese of grouped notes: the entries' lines alone, under the same
+# headings in the GUI's Chinese; an answer that isn't a line for each
+# falls back to translating the notes whole, headings kept as written
+# (whatsnew.js reads an area heading in either language)
+if [ -n "$DEEPSEEK_API_KEY" ] && [ -n "$AREAS" ] && ZPROMPT=$(node site/notes-cli.mjs zhprompt "$OUT/entries.json"); then
+  ZANSWER=$(ask "$ZPROMPT")
+  if [ -n "$ZANSWER" ]; then
+    ZH=$(printf '%s' "$ZANSWER" | node site/notes-cli.mjs zhrender "$OUT/entries.json") || ZH=""
+    [ -n "$ZH" ] || echo "::warning::DeepSeek's Chinese lines couldn't be read, so the notes are translated whole: $(printf '%s' "$ZANSWER" | head -c 300)"
+  else
+    REFUSED=1
+  fi
+fi
+if [ -n "$DEEPSEEK_API_KEY" ] && [ -z "$ZH" ] && { [ -z "$AREAS" ] || [ -z "$REFUSED" ]; }; then
+  KEEP=""
+  [ -z "$AREAS" ] || KEEP=" Leave every line that starts with # exactly as written."
+  ZPROMPT="Translate the following release notes into Simplified Chinese. Keep the markdown structure, headings, links, code spans and product names (magpie, Claude Code, Codex, ...) as they are.$KEEP Output ONLY the translation without any preamble.
 
 $CHANGELOG"
-  ZRESPONSE=$(curl -s --max-time 300 "$URL" \
-    -H "Content-Type: application/json" \
-    -H "Authorization: Bearer $DEEPSEEK_API_KEY" \
-    -d "$(jq -n --arg prompt "$ZPROMPT" '{"model": "deepseek-v4-pro", "messages": [{"role": "user", "content": $prompt}]}')") || true
-  ZH=$(echo "$ZRESPONSE" | jq -r '.choices[0].message.content // empty' 2>/dev/null) || ZH=""
-  [ -n "$ZH" ] || echo "::warning::DeepSeek wrote no Chinese notes: $(echo "$ZRESPONSE" | jq -c '.error // .' 2>/dev/null | head -c 500)"
+  ZH=$(ask "$ZPROMPT")
 fi
+[ -n "$ZH" ] || [ -z "$DEEPSEEK_API_KEY" ] || echo "::warning::DeepSeek wrote no Chinese notes: $(said)"
 if [ -n "$ZH" ]; then
   echo zh >> "$OUT/llm"
   {

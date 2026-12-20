@@ -24,6 +24,10 @@ class H(http.server.BaseHTTPRequestHandler):
         mode = open(os.path.join(d, "mode")).read().strip()
         if mode == "balance":
             code, out = 402, {"error": {"message": "Insufficient Balance", "type": "insufficient_balance_error"}}
+        elif prompt.startswith("ENTRIES"):
+            code, out = 200, {"choices": [{"message": {"content": "not json" if mode == "junk" else '{"entries": [1]}'}}]}
+        elif prompt.startswith("ZH ENTRIES"):
+            code, out = 200, {"choices": [{"message": {"content": "nope" if mode == "zjunk" else '["1"]'}}]}
         elif prompt.startswith("Translate"):
             code, out = 200, {"choices": [{"message": {"content": "## 错误修复\n- 中文说明"}}]}
         else:
@@ -88,5 +92,55 @@ grep -qx none "$T/out/llm" || fail "llm for an empty range: $(cat "$T/out/llm")"
 # 5. while building: HEAD is the end
 run v0.1.2 HEAD
 grep -qx en "$T/out/llm" || fail "HEAD as the end"
+
+# 6. a magpie that groups its notes by area (site/notes-cli.mjs, here a
+# stand-in that keeps to its exit codes): the entries asked for as JSON,
+# the notes it renders, its Chinese under the same headings
+mkdir -p site
+cat > site/notes-cli.mjs <<'EOF2'
+import { readFileSync, writeFileSync } from "node:fs";
+const [cmd, a, b] = process.argv.slice(2);
+const answer = () => readFileSync(0, "utf8");
+if (cmd === "prompt") console.log("ENTRIES of " + a);
+else if (cmd === "render") { const s = answer(); if (!s.startsWith("{")) process.exit(2); writeFileSync(b, s); console.log("## Bug Fixes\n### Routing\n- A grouped note"); }
+else if (cmd === "zhprompt") console.log("ZH ENTRIES of " + readFileSync(a, "utf8"));
+else if (cmd === "zhrender") { if (!answer().startsWith("[")) process.exit(2); console.log("## 错误修复\n### 路由\n- 分组说明"); }
+else process.exit(1);
+EOF2
+echo ok > "$T/mode"; : > "$T/asked"
+run v0.1.2 v0.1.2
+grep -qx en "$T/out/llm" && grep -qx zh "$T/out/llm" || fail "grouped llm: $(cat "$T/out/llm")"
+grep -qF 'ENTRIES of v0.1.1..v0.1.2' "$T/asked" || fail "the entries weren't asked for the range"
+! grep -qF 'Commit messages' "$T/asked" || fail "the plain changelog was asked for as well"
+grep -qF -- '### Routing' "$T/out/changelog-en.md" && grep -qF -- '- A grouped note' "$T/out/changelog-en.md" || fail "no grouped notes"
+grep -qF -- '### 路由' "$T/out/changelog.md" && grep -qF -- '- 分组说明' "$T/out/changelog.md" || fail "no grouped Chinese"
+grep -qF 'ZH ENTRIES of {"entries": [1]}' "$T/asked" || fail "the Chinese wasn't asked of the entries kept"
+! grep -q '^Translate' "$T/asked" || fail "the notes were translated whole as well"
+[ "$(grep -c '^\*\*Urgent release:\*\* requests failed$' "$T/out/changelog.md")" = 2 ] || fail "urgent line not in both grouped parts"
+
+# 7. entries it can't read: the plain changelog asked for, and said
+echo junk > "$T/mode"; : > "$T/asked"
+run v0.1.2 v0.1.2
+grep -qF 'Commit messages' "$T/asked" || fail "no plain changelog after unreadable entries"
+grep -qF -- '- A user-facing note' "$T/out/changelog-en.md" || fail "not the plain changelog"
+grep -q "warning::DeepSeek's entries couldn't be read" "$T/log" || fail "unreadable entries weren't said"
+grep -qx zh "$T/out/llm" || fail "no Chinese after unreadable entries"
+
+# 8. Chinese lines it can't read: the notes translated whole, headings kept
+echo zjunk > "$T/mode"; : > "$T/asked"
+run v0.1.2 v0.1.2
+grep -qF -- '### Routing' "$T/out/changelog-en.md" || fail "zjunk: no grouped notes"
+grep -qF 'Leave every line that starts with # exactly as written.' "$T/asked" || fail "the whole translation didn't keep the headings"
+grep -qF -- '- 中文说明' "$T/out/changelog.md" || fail "no whole translation"
+
+# 9. a refusal with the grouping: asked once, said, the commit list
+echo balance > "$T/mode"; : > "$T/asked"
+run v0.1.2 v0.1.2
+[ ! -s "$T/out/llm" ] || fail "grouped llm after a refusal: $(cat "$T/out/llm")"
+[ "$(grep -c '^ENTRIES of' "$T/asked")" = 1 ] && ! grep -qF 'Commit messages' "$T/asked" || fail "asked again after a refusal: $(grep -c . "$T/asked")"
+grep -qF -- '- gateway: a fix users see' "$T/out/changelog.md" || fail "no commit list after a grouped refusal"
+grep -q 'warning::DeepSeek wrote no changelog: .*insufficient_balance' "$T/log" || fail "the grouped refusal wasn't said"
+grep -q 'warning::DeepSeek wrote no Chinese notes' "$T/log" || fail "the grouped Chinese refusal wasn't said"
+! grep -q '^ZH ENTRIES' "$T/asked" || fail "Chinese entries asked with none"
 
 echo "notes.sh: all checks pass"
