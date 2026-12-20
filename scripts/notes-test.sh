@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NOTES="$ROOT/scripts/notes.sh"
 T=$(mktemp -d)
-trap 'kill "$SRV" 2>/dev/null && wait "$SRV" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'rc=$?; { kill "$SRV" && wait "$SRV"; } 2>/dev/null || true; rm -rf "$T"; exit $rc' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # the fake: answers by $T/mode (ok, balance), writes each prompt to $T/asked
