@@ -1,15 +1,15 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
 PackageIdentifier: yetone.Magpie
-PackageVersion: 0.1.7026
+PackageVersion: 0.1.7027
 InstallerType: portable
 Commands:
 - magpie-app
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/yetone/magpie-releases/releases/download/v0.1.7026/magpie-windows-amd64.exe
-  InstallerSha256: C0111BB31CFF63A262B015D3136AB8745AA1D5CAF0D8B92FA1471FF7AB081F0E
+  InstallerUrl: https://github.com/yetone/magpie-releases/releases/download/v0.1.7027/magpie-windows-amd64.exe
+  InstallerSha256: F79CB7E582161807F6F388BABED92BB85D5747E49F1CAFB56651C951CDD1FEBD
 - Architecture: arm64
-  InstallerUrl: https://github.com/yetone/magpie-releases/releases/download/v0.1.7026/magpie-windows-arm64.exe
-  InstallerSha256: 59F1D85E15C2699467264D3AECAB2262EC62ED63817C15D81CC0B7918D32173F
+  InstallerUrl: https://github.com/yetone/magpie-releases/releases/download/v0.1.7027/magpie-windows-arm64.exe
+  InstallerSha256: 45B07B856CEA2D031AC761A016413C5E02A96CCC07E32C3298AAC86A97B8AF0C
 ManifestType: installer
 ManifestVersion: 1.10.0
