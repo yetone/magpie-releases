@@ -42,6 +42,10 @@ on:
         description: 'Publish the release (off: build only, as a dry run)'
         type: boolean
         default: true
+      skydive_app:
+        description: "Put Skydive's engine in magpie.app as an app of its own (yetone/magpie#11191), for a trial with publish off"
+        type: boolean
+        default: false
 
 env:
   REF: ${{ github.event.client_payload.ref || github.event.inputs.ref }}
@@ -149,7 +153,15 @@ jobs:
           EOF
 
       - name: Build magpie.app
-        run: make app VERSION="$VERSION"
+        env:
+          SKYDIVE_APP: ${{ github.event_name == 'workflow_dispatch' && inputs.skydive_app && '1' || '' }}
+        run: |
+          if [ -n "$SKYDIVE_APP" ]; then
+            make app VERSION="$VERSION" SKYDIVE_APP=1
+            [ -x "magpie.app/Contents/Helpers/magpie Skydive.app/Contents/MacOS/magpie-skydive" ]
+          else
+            make app VERSION="$VERSION"
+          fi
 
       - name: Sign magpie.app
         # The app's entitlements are magpie's own (build/darwin/
@@ -159,27 +171,38 @@ jobs:
         # from what it started, refused with -1743 and no prompt (ppt-mcp
         # driving PowerPoint on v0.1.5326). An older ref has no file and is
         # signed with none, as before.
+        #
+        # "magpie Skydive.app" inside it (yetone/magpie#11191), where there
+        # is one, is signed first and with its own entitlements: magpie.app's
+        # signature seals the one in it.
         run: |
-          ENT=build/darwin/magpie.entitlements
-          ENT_FLAGS=
-          [ -f "$ENT" ] && ENT_FLAGS="--entitlements $ENT"
-          if [ -n "$IDENTITY" ]; then
-            . "$RUNNER_TEMP/sign.sh"
-            sign --force --options runtime --timestamp $ENT_FLAGS --sign "$IDENTITY" magpie.app
-          else
-            codesign --force $ENT_FLAGS --sign - magpie.app
-          fi
-          codesign --verify --strict --verbose=2 magpie.app
-          codesign -dv --verbose=2 magpie.app 2>&1 | grep -E 'Authority|TeamIdentifier|flags|Identifier'
-          if [ -f "$ENT" ]; then
-            want=$(plutil -convert json -o - "$ENT")
-            got=$(codesign -d --entitlements - --xml magpie.app 2>/dev/null | plutil -convert json -o - - 2>/dev/null) || got=none
+          [ -z "$IDENTITY" ] || . "$RUNNER_TEMP/sign.sh"
+          seal() { # an app, its entitlements' file
+            local app=$1 ent=$2 want got
+            local flags=()
+            [ -f "$ent" ] && flags=(--entitlements "$ent")
+            if [ -n "$IDENTITY" ]; then
+              sign --force --options runtime --timestamp ${flags[@]+"${flags[@]}"} --sign "$IDENTITY" "$app"
+            else
+              codesign --force ${flags[@]+"${flags[@]}"} --sign - "$app"
+            fi
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Authority|TeamIdentifier|flags|Identifier'
+            [ -f "$ent" ] || return 0
+            want=$(plutil -convert json -o - "$ent")
+            got=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - 2>/dev/null) || got=none
             echo "Entitlements: $got"
             if [ "$want" != "$got" ]; then
-              echo "::error::magpie.app is signed with entitlements $got, not $ENT's $want"
+              echo "::error::$app is signed with entitlements $got, not $ent's $want"
               exit 1
             fi
+          }
+          SKYDIVE="magpie.app/Contents/Helpers/magpie Skydive.app"
+          if [ -d "$SKYDIVE" ]; then
+            [ -f build/darwin/skydive/skydive.entitlements ] || { echo "::error::no entitlements for $SKYDIVE"; exit 1; }
+            seal "$SKYDIVE" build/darwin/skydive/skydive.entitlements
           fi
+          seal magpie.app build/darwin/magpie.entitlements
 
       - name: Build dmg
         run: |
