@@ -97,11 +97,11 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
 
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12"' EXIT
           echo "$CERTIFICATE_P12" | base64 --decode > $RUNNER_TEMP/certificate.p12
           security import $RUNNER_TEMP/certificate.p12 -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
           security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
-          rm -f $RUNNER_TEMP/certificate.p12
 
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
           if [ -z "$IDENTITY" ]; then
@@ -116,11 +116,16 @@ jobs:
           # then doesn't answer: "A timestamp was expected but was not
           # found" failed v0.1.3360's Intel build, and its rerun published
           # it after 3361 and 3362 (11-09). That one error is tried again;
-          # any other fails at once.
+          # any other fails at once. v0.1.7343 used up three tries in under
+          # two minutes (12-24), so there are five. The app and the dmg are
+          # signed in steps of their own: what the job has lost to the
+          # server is kept in sign.lost, and past 8 minutes in all it ends.
           cat > "$RUNNER_TEMP/sign.sh" <<'EOF'
           sign() {
-            local try out
-            for try in 1 2 3; do
+            local pause out began lost=0
+            [ ! -f "$RUNNER_TEMP/sign.lost" ] || lost=$(cat "$RUNNER_TEMP/sign.lost")
+            for pause in 20 40 60 120 0; do
+              began=$SECONDS
               if out=$(codesign "$@" 2>&1); then
                 [ -z "$out" ] || echo "$out"
                 return 0
@@ -130,9 +135,15 @@ jobs:
                 *"timestamp was expected but was not found"*) ;;
                 *) return 1 ;;
               esac
-              [ "$try" -lt 3 ] || return 1
-              echo "Apple's timestamp server didn't answer (try $try), signing again in $((try * 20))s"
-              sleep $((try * 20))
+              lost=$((lost + SECONDS - began))
+              if [ "$pause" = 0 ] || [ $((lost + pause)) -gt 480 ]; then
+                echo "::error::Apple's timestamp server didn't answer: ${lost}s lost to it in this job, not trying again. Nothing is wrong with the build; run the failed job again."
+                return 1
+              fi
+              echo "Apple's timestamp server didn't answer, signing again in ${pause}s"
+              sleep "$pause"
+              lost=$((lost + pause))
+              echo "$lost" > "$RUNNER_TEMP/sign.lost"
             done
           }
           EOF
@@ -203,7 +214,8 @@ jobs:
       - name: Notarise and staple
         # notarytool's --timeout bounds only its wait for Apple: v0.1.3737's
         # step hung past 90 minutes holding a macOS runner, and a job's own
-        # limit is six hours. 30m of waiting, the upload and stapling fit.
+        # limit is six hours. 30m for the upload, Apple's verdict and every
+        # new try of either, and up to 10m of stapling, fit.
         timeout-minutes: 45
         if: steps.signing.outputs.enabled == 'true'
         env:
@@ -214,6 +226,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/AuthKey.p8"' EXIT
           if [ -n "$APPLE_API_KEY_P8" ]; then
             echo "$APPLE_API_KEY_P8" > $RUNNER_TEMP/AuthKey.p8
             AUTH=(--key $RUNNER_TEMP/AuthKey.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
@@ -222,17 +235,48 @@ jobs:
           fi
           # The dmg's ticket covers the app inside it too, so one submission
           # does for both: staple the dmg, and the app for the zip.
-          OUT=$(xcrun notarytool submit "$DMG" "${AUTH[@]}" --wait --timeout 30m --output-format json)
-          echo "$OUT"
-          ID=$(echo "$OUT" | jq -r .id)
-          STATUS=$(echo "$OUT" | jq -r .status)
-          if [ "$STATUS" != "Accepted" ]; then
-            xcrun notarytool log "$ID" "${AUTH[@]}" || true
-            rm -f $RUNNER_TEMP/AuthKey.p8
-            echo "::error::Notarisation $STATUS"
-            exit 1
-          fi
-          rm -f $RUNNER_TEMP/AuthKey.p8
+          #
+          # Apple's servers now and then don't answer: v0.1.7371's Intel
+          # submit got NSURLErrorDomain -1001, "The request timed out", and
+          # the release wasn't published (12-24). An end without a verdict
+          # is tried again, three tries in all; Invalid or Rejected fails at
+          # once. submit --wait prints the id only at its end, so the two are
+          # separate: once the id is known, a new try waits on it and nothing
+          # is submitted twice. The id is read from stdout's JSON alone: the
+          # network error on stderr has a UUID in it too.
+          END=$((SECONDS + 30 * 60))
+          ID=
+          STATUS=
+          field() { echo "$OUT" | jq -r ".$1 // empty" 2>/dev/null || true; }
+          for try in 1 2 3; do
+            if [ -z "$ID" ]; then
+              OUT=$(xcrun notarytool submit "$DMG" "${AUTH[@]}" --output-format json) || true
+              echo "$OUT"
+              ID=$(field id)
+            fi
+            if [ -n "$ID" ] && [ "$SECONDS" -lt "$END" ]; then
+              OUT=$(xcrun notarytool wait "$ID" "${AUTH[@]}" --timeout "$((END - SECONDS))s" --output-format json) || true
+              echo "$OUT"
+              STATUS=$(field status)
+            fi
+            case "$STATUS" in "" | "In Progress") ;; *) break ;; esac
+            [ "$try" -lt 3 ] && [ $((SECONDS + try * 20)) -lt "$END" ] || break
+            echo "Apple's notary service gave no verdict (try $try), trying again in $((try * 20))s"
+            sleep $((try * 20))
+          done
+          case "$STATUS" in
+            Accepted) ;;
+            "" | "In Progress")
+              echo "::error::Apple's notary service gave no verdict (tries: $try, submission: ${ID:-none}). Nothing is known to be wrong with the build; run the failed job again."
+              exit 1
+              ;;
+            *)
+              xcrun notarytool log "$ID" "${AUTH[@]}" || true
+              echo "::error::Notarisation $STATUS"
+              exit 1
+              ;;
+          esac
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
           # stapler fetches the ticket from Apple's CloudKit, which drops the
           # connection now and then (error 68): try again, and if it is still
           # down, ship the build unstapled. It is notarised (Accepted above),
@@ -265,8 +309,11 @@ jobs:
         run: ditto -c -k --keepParent magpie.app magpie-darwin-${{ matrix.arch }}.zip
 
       - name: Remove signing keychain
+        # the key files too: a step killed at its time limit runs no trap
         if: always() && steps.signing.outputs.enabled == 'true'
-        run: security delete-keychain $RUNNER_TEMP/app-signing.keychain-db || true
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/certificate.p12"
+          security delete-keychain $RUNNER_TEMP/app-signing.keychain-db || true
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
